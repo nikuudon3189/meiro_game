@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D迷路ボールゲーム</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Arial', sans-serif;
+            overflow: hidden;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        }
+
+        #gameContainer {
+            width: 100vw;
+            height: 100vh;
+            position: relative;
+        }
+
+        #instructions {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: white;
+            background: rgba(0, 0, 0, 0.5);
+            padding: 15px;
+            border-radius: 10px;
+            z-index: 100;
+            font-size: 14px;
+            max-width: 300px;
+        }
+
+        #instructions h2 {
+            margin-bottom: 10px;
+            font-size: 18px;
+        }
+
+        #instructions p {
+            margin: 5px 0;
+        }
+
+        #victoryMessage {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0, 0, 0, 0.9);
+            color: #ffd700;
+            padding: 40px 60px;
+            border-radius: 20px;
+            text-align: center;
+            z-index: 200;
+            display: none;
+            box-shadow: 0 0 50px rgba(255, 215, 0, 0.5);
+            animation: pulse 1s infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% {
+                transform: translate(-50%, -50%) scale(1);
+            }
+            50% {
+                transform: translate(-50%, -50%) scale(1.05);
+            }
+        }
+
+        #victoryMessage h1 {
+            font-size: 48px;
+            margin-bottom: 20px;
+            text-shadow: 0 0 20px #ffd700;
+        }
+
+        #victoryMessage p {
+            font-size: 24px;
+            margin-top: 20px;
+        }
+    </style>
+</head>
+<body>
+    <div id="gameContainer">
+        <div id="instructions">
+            <h2>🎮 操作方法</h2>
+            <p>マウスを動かして迷路を傾け、ボールをゴールまで転がしてください！</p>
+            <p>マウスドラッグ: 迷路を傾ける</p>
+            <p>マウスホイール: カメラをズーム</p>
+        </div>
+        <div id="victoryMessage">
+            <h1>🎉 おめでとうございます！</h1>
+            <p>ゴールに到達しました！</p>
+            <p style="font-size: 16px; margin-top: 30px; color: #fff;">3秒後に再スタートします...</p>
+        </div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        // 物理エンジンなしで簡易的な物理演算を実装
+        window.addEventListener('load', function() {
+            initGame();
+        });
+
+        function initGame() {
+        // シーン、カメラ、レンダラーの設定
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x1a1a2e);
+        scene.fog = new THREE.Fog(0x1a1a2e, 10, 50);
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(0, 25, 25);
+        camera.lookAt(0, 0, 0);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        document.getElementById('gameContainer').appendChild(renderer.domElement);
+
+        // 物理演算の設定（Cannon.jsなし）
+        const gravity = -9.82;
+        const friction = 0.95; // 摩擦係数
+        const bounce = 0.3; // 反発係数
+
+        // ライティング
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+        scene.add(ambientLight);
+
+        const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+        directionalLight.position.set(10, 20, 10);
+        directionalLight.castShadow = true;
+        directionalLight.shadow.mapSize.width = 2048;
+        directionalLight.shadow.mapSize.height = 2048;
+        directionalLight.shadow.camera.near = 0.5;
+        directionalLight.shadow.camera.far = 50;
+        directionalLight.shadow.camera.left = -20;
+        directionalLight.shadow.camera.right = 20;
+        directionalLight.shadow.camera.top = 20;
+        directionalLight.shadow.camera.bottom = -20;
+        scene.add(directionalLight);
+
+        // 迷路のサイズと設定
+        const mazeSize = 15;
+        const cellSize = 1;
+        const wallHeight = 1.5;
+        const floorThickness = 0.2;
+
+        // 迷路の生成（シンプルな迷路アルゴリズム）
+        function generateMaze(size) {
+            const maze = Array(size).fill(null).map(() => Array(size).fill(1));
+            const visited = Array(size).fill(null).map(() => Array(size).fill(false));
+            
+            function carve(x, y) {
+                visited[y][x] = true;
+                maze[y][x] = 0;
+                
+                const directions = [[0, 2], [2, 0], [0, -2], [-2, 0]];
+                directions.sort(() => Math.random() - 0.5);
+                
+                for (const [dx, dy] of directions) {
+                    const nx = x + dx;
+                    const ny = y + dy;
+                    
+                    if (nx >= 0 && nx < size && ny >= 0 && ny < size && !visited[ny][nx]) {
+                        maze[y + dy / 2][x + dx / 2] = 0;
+                        carve(nx, ny);
+                    }
+                }
+            }
+            
+            carve(1, 1);
+            
+            // スタートとゴールを設定
+            maze[1][1] = 0; // スタート
+            maze[size - 2][size - 2] = 2; // ゴール
+            
+            return maze;
+        }
+
+        const maze = generateMaze(mazeSize);
+        const mazeObjects = [];
+        const walls = []; // 壁の位置を保存
+        let mazeGroup; // 迷路全体のグループ
+
+        // 迷路の3Dオブジェクトを作成
+        function createMaze() {
+            // 迷路全体をグループ化
+            mazeGroup = new THREE.Group();
+            
+            // 床
+            const floorGeometry = new THREE.BoxGeometry(mazeSize * cellSize, floorThickness, mazeSize * cellSize);
+            const floorMaterial = new THREE.MeshStandardMaterial({ color: 0x4a5568 });
+            const floor = new THREE.Mesh(floorGeometry, floorMaterial);
+            floor.position.y = -floorThickness / 2;
+            floor.receiveShadow = true;
+            mazeGroup.add(floor);
+            mazeObjects.push(floor);
+
+            // 壁
+            for (let y = 0; y < mazeSize; y++) {
+                for (let x = 0; x < mazeSize; x++) {
+                    if (maze[y][x] === 1) {
+                        const wallGeometry = new THREE.BoxGeometry(cellSize, wallHeight, cellSize);
+                        const wallMaterial = new THREE.MeshStandardMaterial({ color: 0x2d3748 });
+                        const wall = new THREE.Mesh(wallGeometry, wallMaterial);
+                        const wallX = (x - mazeSize / 2) * cellSize + cellSize / 2;
+                        const wallZ = (y - mazeSize / 2) * cellSize + cellSize / 2;
+                        wall.position.set(wallX, wallHeight / 2, wallZ);
+                        wall.castShadow = true;
+                        wall.receiveShadow = true;
+                        mazeGroup.add(wall);
+                        mazeObjects.push(wall);
+                        
+                        // 壁の位置を保存（衝突検出用）
+                        walls.push({
+                            x: wallX,
+                            z: wallZ,
+                            minX: wallX - cellSize / 2,
+                            maxX: wallX + cellSize / 2,
+                            minZ: wallZ - cellSize / 2,
+                            maxZ: wallZ + cellSize / 2
+                        });
+                    }
+                }
+            }
+
+            // ゴールエリアの作成
+            const goalX = ((mazeSize - 2) - mazeSize / 2) * cellSize + cellSize / 2;
+            const goalZ = ((mazeSize - 2) - mazeSize / 2) * cellSize + cellSize / 2;
+            const goalGeometry = new THREE.CylinderGeometry(0.5, 0.5, 0.1, 32);
+            const goalMaterial = new THREE.MeshStandardMaterial({ 
+                color: 0xffd700,
+                emissive: 0xffd700,
+                emissiveIntensity: 0.5
+            });
+            const goal = new THREE.Mesh(goalGeometry, goalMaterial);
+            goal.position.set(goalX, 0.1, goalZ);
+            mazeGroup.add(goal);
+            mazeObjects.push(goal);
+
+            // グループをシーンに追加
+            scene.add(mazeGroup);
+
+            return {
+                goalX,
+                goalZ
+            };
+        }
+
+        const { goalX, goalZ } = createMaze();
+
+        // ボールの作成
+        const ballRadius = 0.3;
+        const ballGeometry = new THREE.SphereGeometry(ballRadius, 32, 32);
+        const ballMaterial = new THREE.MeshStandardMaterial({ 
+            color: 0xff6b6b,
+            metalness: 0.8,
+            roughness: 0.2
+        });
+        const ball = new THREE.Mesh(ballGeometry, ballMaterial);
+        const startX = (1 - mazeSize / 2) * cellSize + cellSize / 2;
+        const startZ = (1 - mazeSize / 2) * cellSize + cellSize / 2;
+        const startY = ballRadius + 1;
+        ball.position.set(startX, startY, startZ);
+        ball.castShadow = true;
+        scene.add(ball);
+
+        // ボールの物理状態
+        const ballPhysics = {
+            position: new THREE.Vector3(startX, startY, startZ),
+            velocity: new THREE.Vector3(0, 0, 0),
+            onGround: false
+        };
+
+        // マウス操作で迷路を傾ける
+        let isDragging = false;
+        let previousMousePosition = { x: 0, y: 0 };
+        let rotationX = 0;
+        let rotationZ = 0;
+        const maxRotation = Math.PI / 6; // 30度
+
+        const mouseDown = (event) => {
+            isDragging = true;
+            previousMousePosition = { x: event.clientX, y: event.clientY };
+        };
+
+        const mouseMove = (event) => {
+            if (!isDragging) return;
+
+            const deltaX = event.clientX - previousMousePosition.x;
+            const deltaY = event.clientY - previousMousePosition.y;
+
+            rotationZ += deltaX * 0.01;
+            rotationX += deltaY * 0.01;
+
+            // 回転を制限
+            rotationX = Math.max(-maxRotation, Math.min(maxRotation, rotationX));
+            rotationZ = Math.max(-maxRotation, Math.min(maxRotation, rotationZ));
+
+            previousMousePosition = { x: event.clientX, y: event.clientY };
+        };
+
+        const mouseUp = () => {
+            isDragging = false;
+        };
+
+        renderer.domElement.addEventListener('mousedown', mouseDown);
+        renderer.domElement.addEventListener('mousemove', mouseMove);
+        renderer.domElement.addEventListener('mouseup', mouseUp);
+        renderer.domElement.addEventListener('mouseleave', mouseUp);
+
+        // マウスホイールでズーム（迷路の中心を見る）
+        const wheel = (event) => {
+            const delta = event.deltaY * 0.01;
+            const direction = new THREE.Vector3(0, 0, 0).sub(camera.position).normalize();
+            camera.position.add(direction.multiplyScalar(delta));
+            const distance = camera.position.length();
+            if (distance < 20) camera.position.normalize().multiplyScalar(20);
+            if (distance > 50) camera.position.normalize().multiplyScalar(50);
+            camera.lookAt(0, 0, 0);
+        };
+
+        renderer.domElement.addEventListener('wheel', wheel);
+
+        // ゴール検出
+        let gameWon = false;
+
+        function checkGoal() {
+            const dx = ballPhysics.position.x - goalX;
+            const dz = ballPhysics.position.z - goalZ;
+            const distance = Math.sqrt(dx * dx + dz * dz);
+            if (distance < 0.5 && !gameWon) {
+                gameWon = true;
+                showVictoryMessage();
+            }
+        }
+
+        function showVictoryMessage() {
+            const message = document.getElementById('victoryMessage');
+            message.style.display = 'block';
+            
+            setTimeout(() => {
+                message.style.display = 'none';
+                resetGame();
+            }, 3000);
+        }
+
+        function resetGame() {
+            gameWon = false;
+            
+            // ボールをスタート位置に戻す
+            ballPhysics.position.set(startX, startY, startZ);
+            ballPhysics.velocity.set(0, 0, 0);
+            ballPhysics.onGround = false;
+            
+            // 迷路の回転をリセット
+            rotationX = 0;
+            rotationZ = 0;
+        }
+
+        // ワールド座標をローカル座標に変換（迷路の回転を考慮）
+        function worldToLocal(worldPos) {
+            const localPos = worldPos.clone();
+            
+            // オイラー角の順序: Z軸回転 → X軸回転
+            // 逆変換: X軸回転の逆 → Z軸回転の逆
+            
+            // X軸周りの回転を逆変換
+            const cosX = Math.cos(-rotationX);
+            const sinX = Math.sin(-rotationX);
+            const y = localPos.y * cosX - localPos.z * sinX;
+            const z1 = localPos.y * sinX + localPos.z * cosX;
+            localPos.y = y;
+            localPos.z = z1;
+            
+            // Z軸周りの回転を逆変換
+            const cosZ = Math.cos(-rotationZ);
+            const sinZ = Math.sin(-rotationZ);
+            const x = localPos.x * cosZ - localPos.z * sinZ;
+            const z2 = localPos.x * sinZ + localPos.z * cosZ;
+            localPos.x = x;
+            localPos.z = z2;
+            
+            return localPos;
+        }
+        
+        // ローカル座標をワールド座標に変換
+        function localToWorld(localPos) {
+            const worldPos = localPos.clone();
+            
+            // Z軸周りの回転を適用
+            const cosZ = Math.cos(rotationZ);
+            const sinZ = Math.sin(rotationZ);
+            const x = worldPos.x * cosZ - worldPos.z * sinZ;
+            const z1 = worldPos.x * sinZ + worldPos.z * cosZ;
+            worldPos.x = x;
+            worldPos.z = z1;
+            
+            // X軸周りの回転を適用
+            const cosX = Math.cos(rotationX);
+            const sinX = Math.sin(rotationX);
+            const y = worldPos.y * cosX - worldPos.z * sinX;
+            const z2 = worldPos.y * sinX + worldPos.z * cosX;
+            worldPos.y = y;
+            worldPos.z = z2;
+            
+            return worldPos;
+        }
+        
+        // 衝突検出関数（迷路の回転を考慮）
+        function checkWallCollision(pos, radius) {
+            // ボールの位置を迷路のローカル座標系に変換
+            const localPos = worldToLocal(pos);
+            
+            // ローカル座標系で衝突検出
+            for (const wall of walls) {
+                // 壁の境界との距離を計算
+                const closestX = Math.max(wall.minX, Math.min(localPos.x, wall.maxX));
+                const closestZ = Math.max(wall.minZ, Math.min(localPos.z, wall.maxZ));
+                const dx = localPos.x - closestX;
+                const dz = localPos.z - closestZ;
+                const distance = Math.sqrt(dx * dx + dz * dz);
+                
+                if (distance < radius && distance > 0.001) {
+                    // 衝突している
+                    const normalX = dx / distance;
+                    const normalZ = dz / distance;
+                    return { wall, localPos, normalX, normalZ, distance };
+                }
+            }
+            return null;
+        }
+        
+        // 床との衝突検出（迷路の回転を考慮）
+        function checkFloorCollision(pos, radius) {
+            // ボールの位置を迷路のローカル座標系に変換
+            const localPos = worldToLocal(pos);
+            
+            // ローカル座標系での床の高さ
+            const floorY = -floorThickness / 2 + ballRadius;
+            return localPos.y <= floorY;
+        }
+
+        // アニメーションループ
+        const deltaTime = 1/60;
+        function animate() {
+            requestAnimationFrame(animate);
+
+            if (!gameWon) {
+                // 迷路の傾きから重力の方向を計算
+                const tiltX = Math.sin(rotationX);
+                const tiltZ = Math.sin(rotationZ);
+                
+                // 重力と傾きによる加速度
+                const accelX = tiltZ * 9.82;
+                const accelZ = -tiltX * 9.82;
+                const accelY = gravity;
+
+                // 速度を更新
+                ballPhysics.velocity.x += accelX * deltaTime;
+                ballPhysics.velocity.z += accelZ * deltaTime;
+                ballPhysics.velocity.y += accelY * deltaTime;
+
+                // 摩擦を適用（地面にいる場合のみ）
+                if (ballPhysics.onGround) {
+                    ballPhysics.velocity.x *= friction;
+                    ballPhysics.velocity.z *= friction;
+                }
+
+                // 位置を更新
+                const newPos = ballPhysics.position.clone();
+                newPos.x += ballPhysics.velocity.x * deltaTime;
+                newPos.z += ballPhysics.velocity.z * deltaTime;
+                newPos.y += ballPhysics.velocity.y * deltaTime;
+
+                // 壁との衝突を先にチェック（壁に当たった場合は位置を修正）
+                const wallCollision = checkWallCollision(newPos, ballRadius);
+                if (wallCollision) {
+                    const { wall, localPos, normalX, normalZ, distance } = wallCollision;
+                    
+                    // ローカル座標系で壁から押し出す
+                    let adjustedLocalPos = localPos.clone();
+                    
+                    // 壁の境界から押し出す
+                    if (localPos.x < wall.minX) {
+                        adjustedLocalPos.x = wall.minX - ballRadius;
+                    } else if (localPos.x > wall.maxX) {
+                        adjustedLocalPos.x = wall.maxX + ballRadius;
+                    }
+                    if (localPos.z < wall.minZ) {
+                        adjustedLocalPos.z = wall.minZ - ballRadius;
+                    } else if (localPos.z > wall.maxZ) {
+                        adjustedLocalPos.z = wall.maxZ + ballRadius;
+                    }
+                    
+                    // ローカル座標をワールド座標に戻す
+                    newPos.copy(localToWorld(adjustedLocalPos));
+                    
+                    // 速度を反発させる（ローカル座標系で）
+                    const velLocal = worldToLocal(ballPhysics.velocity);
+                    
+                    // 法線方向の速度を反発
+                    const dot = velLocal.x * normalX + velLocal.z * normalZ;
+                    if (dot < 0) {
+                        velLocal.x -= 2 * dot * normalX * bounce;
+                        velLocal.z -= 2 * dot * normalZ * bounce;
+                    }
+                    
+                    // ワールド座標に戻す
+                    ballPhysics.velocity.copy(localToWorld(velLocal));
+                }
+
+                // 地面との衝突（迷路の回転を考慮）
+                if (checkFloorCollision(newPos, ballRadius)) {
+                    // ボールの位置をローカル座標系に変換
+                    const localPos = worldToLocal(newPos);
+                    
+                    // ローカル座標系で床の高さに設定
+                    const floorY = -floorThickness / 2 + ballRadius;
+                    localPos.y = floorY;
+                    
+                    // ワールド座標に戻す
+                    newPos.copy(localToWorld(localPos));
+                    
+                    // 速度を反発させる（ローカル座標系で）
+                    const velLocal = worldToLocal(ballPhysics.velocity);
+                    
+                    // 垂直方向の速度を反転
+                    if (velLocal.y < 0) {
+                        velLocal.y *= -bounce;
+                        if (Math.abs(velLocal.y) < 0.1) {
+                            velLocal.y = 0;
+                        }
+                    }
+                    
+                    // ワールド座標に戻す
+                    ballPhysics.velocity.copy(localToWorld(velLocal));
+                    ballPhysics.onGround = true;
+                } else {
+                    ballPhysics.onGround = false;
+                }
+
+                // 迷路の範囲外に出ないようにする
+                const halfMaze = (mazeSize * cellSize) / 2;
+                newPos.x = Math.max(-halfMaze + ballRadius, Math.min(halfMaze - ballRadius, newPos.x));
+                newPos.z = Math.max(-halfMaze + ballRadius, Math.min(halfMaze - ballRadius, newPos.z));
+
+                ballPhysics.position.copy(newPos);
+                ball.position.copy(ballPhysics.position);
+
+                // ゴールチェック
+                checkGoal();
+            }
+
+            // 迷路全体を回転（グループ単位で回転）
+            if (mazeGroup) {
+                mazeGroup.rotation.x = rotationX;
+                mazeGroup.rotation.z = rotationZ;
+            }
+
+            // カメラは迷路の中心を常に見る（ボールは追従しない）
+            camera.position.set(0, 25, 25);
+            camera.lookAt(0, 0, 0);
+
+            renderer.render(scene, camera);
+        }
+
+        // ウィンドウリサイズ対応
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // アニメーション開始
+        animate();
+        } // initGame関数の終了
+    </script>
+</body>
+</html>
